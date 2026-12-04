@@ -91,15 +91,6 @@ Offline access currently uses **only the password**, even for an account with tw
 
 Appointment reminders require notification permission where applicable. WorkManager delivery is approximate, and changes made elsewhere are reflected after the app refreshes. Signing out cancels local appointment reminders. Result alerts currently check while the app is open and must be turned on again after signing in; server-backed push notifications are not implemented.
 
-## Backend and security checks
-
-- A backend version inspected during development returned appointment results without an apparent patient-ownership check. Verify that the deployed backend enforces authorization for each report and invoice before using real patient data.
-- A backend version inspected during development accepted a user ID and one-time code for two-factor verification without an apparent proof of the preceding password step. Confirm that the deployed flow binds verification to a short-lived login challenge and update the app if its API contract changes.
-- The inspected profile endpoint does not clear existing values when an empty value is submitted. The app warns when an existing field is cleared.
-- If an appointment submission cannot be confirmed, refresh and check the appointment list before retrying.
-
-These observations are based on source inspected during development; they are not a current security audit of the hosted service.
-
 ## Project layout
 
 ```text
