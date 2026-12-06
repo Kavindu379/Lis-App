@@ -10,13 +10,15 @@ An Android companion to the Life Care Laboratory Information System. Patients ca
 - **Appointments:** view visits, book a test appointment, and request cancellation.
 - **Health overview:** see scheduled and completed visits, ordered tests, and invoices marked pending.
 - **Check-in pass:** show appointment details at reception and optionally reveal the server-provided receipt QR code. Reception still performs check-in.
-- **Results:** view available reports for completed visits.
+- **Laboratory contact:** open directions to the laboratory or choose a phone number to open in the dialer.
+- **Results:** view available reports for completed visits and save or share the official PDF when the server provides it.
 - **Profile:** view and edit patient details and change a password.
-- **Offline appointments:** after a successful online sign-in and appointment refresh, open an encrypted saved copy using the same email and password if the server cannot be reached. The saved copy shows when it was last updated.
+- **Offline appointments:** after a successful online sign-in and appointment refresh, open an encrypted saved copy using the same email and password and confirm the phone screen lock if the server cannot be reached. The saved copy shows when it was last updated and can be removed from the offline screen.
 - **Appointment reminders:** opt in to a local reminder approximately 24 hours before an eligible scheduled visit.
 - **Result alerts:** opt in to checks for newly completed visits while signed in and the app is open. This is not a background push-notification service.
+- **Patient interface:** a mobile-friendly health overview, compact appointment cards, and patient-only navigation.
 
-The app also includes early, limited staff workspaces for receptionists, technicians, and administrators. They do not yet provide full feature parity with the web application.
+The Android app is for patient accounts. Staff use the separate web application.
 
 ## Built with
 
@@ -85,9 +87,9 @@ The URL is compiled into the app, so rebuild and reinstall after changing it. It
 
 ## Offline access and notifications
 
-The app keeps the active bearer token in memory. Offline copies are stored separately for accounts on the device, excluded from backup, and encrypted with a key derived from the account password. If the login request cannot reach the server, the app attempts to unlock the corresponding saved appointment copy. An explicit server rejection does not trigger offline access.
+The app keeps the active bearer token in memory. Offline copies are stored separately for accounts on the device, excluded from backup, and encrypted with a key derived from the account password. If the login request cannot reach the server, the app asks for the phone screen lock before attempting to unlock the corresponding saved appointment copy. A screen lock must be configured. An explicit server rejection does not trigger offline access.
 
-Offline access currently uses **only the password**, even for an account with two-factor authentication. It cannot verify a remotely changed password or account status while disconnected. Saved information can also be out of date; booking, cancellation, profile changes, and result retrieval require the server. Review this design before using real patient data.
+Offline access requires the phone screen lock as well as the account password, but it does not perform the server's two-factor verification. The screen-lock check gates access in the app; the saved copy itself is encrypted with the password, rather than with a screen-lock-bound encryption key. Offline access cannot verify a remotely changed password or account status while disconnected. Saved information can also be out of date; booking, cancellation, profile changes, and result retrieval require the server. Review this design before using real patient data.
 
 Appointment reminders require notification permission where applicable. WorkManager delivery is approximate, and changes made elsewhere are reflected after the app refreshes. Signing out cancels local appointment reminders. Result alerts currently check while the app is open and must be turned on again after signing in; server-backed push notifications are not implemented.
 

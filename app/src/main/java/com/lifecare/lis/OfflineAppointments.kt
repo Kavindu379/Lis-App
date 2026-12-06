@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -43,6 +44,8 @@ class OfflineAppointments(private val context: Context) {
     private fun decode(value: String) = Base64.decode(value, Base64.NO_WRAP)
     private fun encode(value: ByteArray) = Base64.encodeToString(value, Base64.NO_WRAP)
     private fun file(email: String) = context.noBackupFilesDir.resolve("offline_v2_" + locator(email))
+    private fun hasSaved(file: java.io.File) = file.exists() || java.io.File(file.path + ".bak").exists()
+    private fun readSaved(file: java.io.File) = AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
     private fun decrypt(data: JSONObject, key: ByteArray): JSONObject {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, decode(data.getString("iv")))) }
         return JSONObject(String(cipher.doFinal(decode(data.getString("ciphertext"))), Charsets.UTF_8))
@@ -51,8 +54,8 @@ class OfflineAppointments(private val context: Context) {
         var derived: ByteArray? = null
         try {
             val file = file(email)
-            if (!file.exists()) return@withContext null
-            val data = JSONObject(file.readText())
+            if (!hasSaved(file)) return@withContext null
+            val data = readSaved(file)
             derived = derive(password, decode(data.getString("salt")))
             decrypt(data, derived)
         } catch (_: Exception) { null } finally { derived?.fill(0) }
@@ -68,13 +71,13 @@ class OfflineAppointments(private val context: Context) {
         val target = file(email)
         var salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         var key: ByteArray? = null
-        if (target.exists()) {
+        if (hasSaved(target)) {
             try {
-                val data = JSONObject(target.readText())
+                val data = readSaved(target)
                 val oldSalt = decode(data.getString("salt"))
                 val oldKey = derive(password, oldSalt)
-                try { decrypt(data, oldKey); salt = oldSalt; key = oldKey } catch (_: Exception) { oldKey.fill(0); target.delete() }
-            } catch (_: Exception) { target.delete() }
+                try { decrypt(data, oldKey); salt = oldSalt; key = oldKey } catch (_: Exception) { oldKey.fill(0); AtomicFile(target).delete() }
+            } catch (_: Exception) { AtomicFile(target).delete() }
         }
         sessionFile = target; sessionSalt = salt; sessionKey = key ?: derive(password, salt)
     }
@@ -91,10 +94,21 @@ class OfflineAppointments(private val context: Context) {
         val bytes = JSONObject().put("updated", Instant.now().toString()).put("appointments", filtered).toString().toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES")) }
         val wrapper = JSONObject().put("salt", encode(salt)).put("iv", encode(cipher.iv)).put("ciphertext", encode(cipher.doFinal(bytes)))
-        val temp = java.io.File(target.parentFile, target.name + ".tmp")
-        temp.writeText(wrapper.toString())
-        if (!temp.renameTo(target)) { target.writeText(wrapper.toString()); temp.delete() }
+        val atomic = AtomicFile(target)
+        val output = atomic.startWrite()
+        try {
+            output.write(wrapper.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+        } catch (e: Exception) {
+            atomic.failWrite(output)
+            throw e
+        }
     }
     fun endSession() { sessionKey?.fill(0); sessionKey = null; sessionSalt = null; sessionFile = null }
-    fun invalidateCurrent() { sessionFile?.delete(); endSession() }
+    fun invalidateCurrent() { sessionFile?.let { AtomicFile(it).delete() }; endSession() }
+    suspend fun removeSaved(email: String) = withContext(Dispatchers.IO) {
+        val target = file(email)
+        AtomicFile(target).delete()
+        if (hasSaved(target)) throw java.io.IOException("Could not remove saved appointments")
+    }
 }

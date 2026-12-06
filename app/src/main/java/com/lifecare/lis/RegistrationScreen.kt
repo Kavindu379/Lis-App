@@ -4,12 +4,15 @@ import android.app.DatePickerDialog
 import android.util.Patterns
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,9 +38,10 @@ fun RegistrationScreen(api: PatientApi, onBack: () -> Unit, onRegistered: suspen
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     Scaffold { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("‹ Back to sign in") }
             Text("Create account", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Enter your details to get started with Life Care.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!api.configured) Text("Patient registration will be available after the laboratory server is connected.")
             OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedButton(onClick = {
@@ -45,10 +49,14 @@ fun RegistrationScreen(api: PatientApi, onBack: () -> Unit, onRegistered: suspen
                 DatePickerDialog(context, { _, year, month, day -> birthDate = LocalDate.of(year, month + 1, day).toString() }, today.year, today.monthValue - 1, today.dayOfMonth).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
             }, modifier = Modifier.fillMaxWidth()) { Text(if (birthDate.isEmpty()) "Choose date of birth" else "Date of birth: $birthDate") }
             Text("Gender", style = MaterialTheme.typography.labelLarge)
-            listOf("Male", "Female", "Other", "Prefer not to say").forEach { option ->
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    RadioButton(selected = gender == option, onClick = { gender = option })
-                    Text(option)
+            listOf(listOf("Male", "Female"), listOf("Other", "Prefer not to say")).forEach { options ->
+                Row(Modifier.fillMaxWidth()) {
+                    options.forEach { option ->
+                        Row(Modifier.weight(1f).selectable(selected = gender == option, enabled = !loading, role = Role.RadioButton, onClick = { gender = option }), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = gender == option, onClick = null, enabled = !loading)
+                            Text(option, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
             OutlinedTextField(email, { email = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
@@ -87,7 +95,7 @@ fun RegistrationScreen(api: PatientApi, onBack: () -> Unit, onRegistered: suspen
                         finally { loading = false }
                     }
                 }
-            }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "Creating account…" else "Create account") }
+            }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (loading) "Creating account…" else "Create account") }
         }
     }
 }

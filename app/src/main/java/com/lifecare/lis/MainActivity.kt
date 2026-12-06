@@ -1,10 +1,14 @@
 package com.lifecare.lis
 
 import android.os.Bundle
+import android.app.Activity
+import android.app.KeyguardManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -42,7 +46,6 @@ private fun PatientApp() {
     var showingIntro by rememberSaveable { mutableStateOf(true) }
     var showingRegistration by rememberSaveable { mutableStateOf(false) }
     var sessionToken by remember { mutableStateOf<String?>(null) }
-    var sessionRole by remember { mutableStateOf("PATIENT") }
     val api = remember { PatientApi() }
     val context = LocalContext.current
     val offline = remember { OfflineAppointments(context) }
@@ -52,18 +55,17 @@ private fun PatientApp() {
     if (intro) {
         OpeningIntro(onFinished = { showingIntro = false })
     } else if (sessionToken != null) {
-        if (sessionRole == "PATIENT") LivePatientScreen(api, sessionToken!!, offline, onExit = { offline.endSession(); reminders.clear(); sessionToken = null })
-        else StaffScreen(api, sessionToken, sessionRole, onExit = { sessionToken = null })
+        LivePatientScreen(api, sessionToken!!, offline, onExit = { offline.endSession(); reminders.clear(); sessionToken = null })
     } else if (showingRegistration) {
-        RegistrationScreen(api = api, onBack = { showingRegistration = false }, onRegistered = { token, id, email, password -> try { offline.prepare(email, password, id) { reminders.clear() } } catch (_: Exception) { offline.endSession(); reminders.clear() }; sessionRole = "PATIENT"; sessionToken = token; showingRegistration = false })
+        RegistrationScreen(api = api, onBack = { showingRegistration = false }, onRegistered = { token, id, email, password -> try { offline.prepare(email, password, id) { reminders.clear() } } catch (_: Exception) { offline.endSession(); reminders.clear() }; sessionToken = token; showingRegistration = false })
     } else {
-        SignInScreen(api = api, offline = offline, onLogin = { token, role, id, email, password -> if (role == "PATIENT") { try { offline.prepare(email, password, id) { reminders.clear() } } catch (_: Exception) { offline.endSession(); reminders.clear() } } else { offline.endSession(); reminders.clear() }; sessionRole = role; sessionToken = token }, onRegister = { showingRegistration = true })
+        SignInScreen(api = api, offline = offline, onLogin = { token, id, email, password -> try { offline.prepare(email, password, id) { reminders.clear() } } catch (_: Exception) { offline.endSession(); reminders.clear() }; sessionToken = token }, onRegister = { showingRegistration = true })
     }
     }
 }
 
 @Composable
-private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin: suspend (String, String, String, String, String) -> Unit, onRegister: () -> Unit) {
+private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin: suspend (String, String, String, String) -> Unit, onRegister: () -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -73,12 +75,30 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
     var twoFactorMethod by remember { mutableStateOf("TOTP") }
     var offlineSnapshot by remember { mutableStateOf<org.json.JSONObject?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val phoneUnlock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            loading = true
+            scope.launch {
+                try {
+                    val saved = offline.unlock(email.trim(), password)
+                    if (saved != null) offlineSnapshot = saved
+                    else signInMessage = "Unable to open saved appointments. Check your email and password, and sign in online first."
+                } finally { password = ""; loading = false }
+            }
+        } else { password = ""; signInMessage = "Phone unlock was cancelled. Sign in again to open saved appointments." }
+    }
     if (offlineSnapshot != null) {
-        OfflineAppointmentScreen(offlineSnapshot, email.trim(), onBack = { offlineSnapshot = null })
+        OfflineAppointmentScreen(offlineSnapshot, email.trim(), onBack = { offlineSnapshot = null }, onRemove = {
+            scope.launch {
+                try { offline.removeSaved(email.trim()); offlineSnapshot = null; signInMessage = "Saved appointments removed from this phone." }
+                catch (_: Exception) { signInMessage = "Could not remove the saved appointments."; offlineSnapshot = null }
+            }
+        })
         return
     }
     if (twoFactorUser != null) {
-        TwoFactorSignIn(api = api, userId = twoFactorUser!!, method = twoFactorMethod, onBack = { twoFactorUser = null; password = "" }, onLogin = { token, role, id -> onLogin(token, role, id, email.trim(), password); password = "" })
+        TwoFactorSignIn(api = api, userId = twoFactorUser!!, method = twoFactorMethod, onBack = { twoFactorUser = null; password = "" }, onLogin = { token, id -> onLogin(token, id, email.trim(), password); password = "" })
         return
     }
     Scaffold { padding ->
@@ -106,7 +126,7 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
             Spacer(Modifier.height(8.dp))
             Text("Welcome back", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(8.dp))
-            Text("Sign in to your laboratory account", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text("Sign in to manage your visits and results.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             InternetIndicator()
             Spacer(Modifier.height(24.dp))
@@ -141,15 +161,16 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
                                 twoFactorMethod = result.optString("method", "TOTP")
                             } else {
                                 val role = result.getJSONObject("user").optString("role")
-                                if (role !in listOf("PATIENT", "RECEPTIONIST", "TECHNICIAN", "ADMIN")) throw ApiException("This account role is not supported.")
+                                requirePatientRole(role)
                                 val token = result.getString("token")
-                                onLogin(token, role, result.getJSONObject("user").getString("id"), email.trim(), password)
+                                onLogin(token, result.getJSONObject("user").getString("id"), email.trim(), password)
                                 password = ""
                             }
                         } catch (e: NetworkUnavailableException) {
-                            val saved = offline.unlock(email.trim(), password)
-                            if (saved != null) { offlineSnapshot = saved; password = "" }
-                            else signInMessage = "Unable to connect. No saved appointments match this email and password. Sign in online first."
+                            val keyguard = context.getSystemService(KeyguardManager::class.java)
+                            val intent = if (keyguard?.isDeviceSecure == true) keyguard.createConfirmDeviceCredentialIntent("Unlock saved appointments", "Confirm your phone screen lock to continue.") else null
+                            if (intent == null) { password = ""; signInMessage = "Set up a phone screen lock to open saved appointments offline." }
+                            else phoneUnlock.launch(intent)
                         } catch (e: Exception) { signInMessage = e.message ?: "Unable to sign in." }
                         finally { loading = false }
                     }

@@ -56,6 +56,37 @@ class PatientApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
     suspend fun appointments(token: String) = JSONArray(request("appointments", token = token))
     suspend fun tests(token: String) = JSONObject(request("tests", token = token)).getJSONArray("tests")
     suspend fun results(token: String, id: String) = JSONArray(request("results/appointment/${safeId(id)}", token = token))
+    suspend fun reportPdf(token: String, id: String): ByteArray = withContext(Dispatchers.IO) {
+        if (!configured) throw ApiException("The laboratory server is not configured yet.")
+        try {
+            val request = Request.Builder().url("$root/results/appointment/${safeId(id)}/report.pdf")
+                .header("Accept", "application/pdf").header("Authorization", "Bearer $token").build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val message = try { JSONObject(response.body?.string().orEmpty()).optString("message") } catch (_: Exception) { "" }
+                    throw ApiException(if (response.code == 401) "Your session has expired. Please sign in again." else message.ifBlank { "Could not download the report (HTTP ${response.code})." }, response.code)
+                }
+                val body = response.body ?: throw ApiException("The report is empty.")
+                val maxBytes = 20 * 1024 * 1024
+                if (body.contentLength() > maxBytes) throw ApiException("The report is too large to download.")
+                val bytes = body.byteStream().use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        if (output.size() + count > maxBytes) throw ApiException("The report is too large to download.")
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
+                if (bytes.size > maxBytes) throw ApiException("The report is too large to download.")
+                if (bytes.size < 5 || !bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray())) throw ApiException("The server did not return a valid PDF report.")
+                bytes
+            }
+        } catch (e: ApiException) { throw e }
+        catch (_: java.io.IOException) { throw ApiException("Could not download the report. Check your connection and try again.") }
+    }
     suspend fun profile(token: String) = JSONObject(request("profile", token = token))
     suspend fun updateProfile(token: String, profile: JSONObject) = JSONObject(request("profile", "PUT", token, profile))
     suspend fun changePassword(token: String, body: JSONObject) = request("profile/change-password", "PUT", token, body)

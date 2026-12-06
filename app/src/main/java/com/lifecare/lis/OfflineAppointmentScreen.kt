@@ -7,6 +7,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -17,8 +20,13 @@ import java.time.format.DateTimeFormatter
 private fun offlineTime(value: String): String = try { Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd MMM yyyy, h:mm a")) } catch (_: Exception) { value }
 
 @Composable
-fun OfflineAppointmentScreen(snapshot: org.json.JSONObject?, account: String, onBack: () -> Unit) {
+fun OfflineAppointmentScreen(snapshot: org.json.JSONObject?, account: String, onBack: () -> Unit, onRemove: () -> Unit) {
+    var confirmRemove by remember { mutableStateOf(false) }
     BackHandler { onBack() }
+    if (confirmRemove) AlertDialog(onDismissRequest = { confirmRemove = false }, title = { Text("Remove saved appointments?") },
+        text = { Text("This removes the offline copy for $account from this phone. Your appointments remain with the laboratory.") },
+        confirmButton = { TextButton(onClick = { confirmRemove = false; onRemove() }) { Text("Remove") } },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } })
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             TextButton(onClick = onBack) { Text("‹ Back to sign in") }
@@ -43,6 +51,7 @@ fun OfflineAppointmentScreen(snapshot: org.json.JSONObject?, account: String, on
                         }
                     }
                 }
+                OutlinedButton(onClick = { confirmRemove = true }) { Text("Remove saved appointments") }
             }
         }
     }

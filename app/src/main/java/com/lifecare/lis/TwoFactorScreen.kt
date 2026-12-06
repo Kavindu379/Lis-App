@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () -> Unit, onLogin: suspend (String, String, String) -> Unit) {
+fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () -> Unit, onLogin: suspend (String, String) -> Unit) {
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -41,8 +41,8 @@ fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () 
                         try {
                             val response = api.verifyTwoFactor(userId, code)
                             val role = response.getJSONObject("user").optString("role")
-                            if (role !in listOf("PATIENT", "RECEPTIONIST", "TECHNICIAN", "ADMIN")) throw ApiException("This account role is not supported.")
-                            code = ""; onLogin(response.getString("token"), role, response.getJSONObject("user").getString("id"))
+                            requirePatientRole(role)
+                            code = ""; onLogin(response.getString("token"), response.getJSONObject("user").getString("id"))
                         } catch (e: Exception) { message = if (e is ApiException && e.status == 401) "Invalid or expired code. Try again." else e.message ?: "Verification failed." }
                         finally { busy = false }
                     }

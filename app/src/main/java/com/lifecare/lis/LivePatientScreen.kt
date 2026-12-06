@@ -4,11 +4,15 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -16,14 +20,17 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +44,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -58,6 +67,8 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
     var notice by remember { mutableStateOf("") }
     var appointments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var reportAppointmentId by rememberSaveable { mutableStateOf("") }
+    var pendingReportId by rememberSaveable { mutableStateOf("") }
     var catalog by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var profile by remember { mutableStateOf<JSONObject?>(null) }
     var passAppointment by remember { mutableStateOf<JSONObject?>(null) }
@@ -117,7 +128,7 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
     fun syncAppointments(items: List<JSONObject>) {
         reminders.reconcile(items)
         reminderRevision++
-        try { offline.save(items) } catch (_: Exception) { /* Live data remains available if local storage fails. */ }
+        try { offline.save(items) } catch (_: Exception) { notice = "Appointments loaded, but the offline copy could not be updated on this phone." }
     }
     val scope = rememberCoroutineScope()
     fun perform(action: suspend () -> Unit) {
@@ -130,17 +141,34 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
             finally { busy = false }
         }
     }
+    val saveReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val id = pendingReportId
+        pendingReportId = ""
+        if (uri != null && id.isNotBlank()) perform {
+            val pdf = api.reportPdf(token, id)
+            withContext(Dispatchers.IO) {
+                val stream = context.contentResolver.openOutputStream(uri) ?: throw ApiException("Could not open the selected location.")
+                stream.use { it.write(pdf) }
+            }
+            notice = "Report saved."
+        }
+    }
     fun loadAppointments() = perform { appointments = api.appointments(token).objects(); syncAppointments(appointments); loadedAppointments = true; pendingBookingCheck = false }
+    fun openSection(target: String) {
+        section = target; page = ""; error = ""; notice = ""; profileDirty = false
+        if (target == "Profile" && profile == null) perform { profile = api.profile(token) }
+        else if (target != "Profile" && !loadedAppointments) loadAppointments()
+    }
     LaunchedEffect(Unit) { loadAppointments() }
     fun leaveProfileEdit(target: String) {
         if (page == "Edit profile" && profileDirty) discardTarget = target
-        else { section = target; page = ""; error = ""; notice = ""; profileDirty = false }
+        else openSection(target)
     }
     BackHandler(enabled = page.isNotEmpty()) { if (!busy) leaveProfileEdit(section) }
     if (discardTarget != null) {
         AlertDialog(onDismissRequest = { discardTarget = null }, title = { Text("Discard changes?") },
             text = { Text("Your profile changes haven't been saved.") },
-            confirmButton = { TextButton(onClick = { section = discardTarget!!; page = ""; profileDirty = false; discardTarget = null; error = ""; notice = ""; if (section != "Profile") loadAppointments() }) { Text("Discard") } },
+            confirmButton = { TextButton(onClick = { val target = discardTarget!!; discardTarget = null; openSection(target) }) { Text("Discard") } },
             dismissButton = { TextButton(onClick = { discardTarget = null }) { Text("Keep editing") } })
     }
     if (showSignOut) {
@@ -168,16 +196,15 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
                 NavigationBarItem(selected = item == section, onClick = {
                     if (!busy) {
                         if (page == "Edit profile" && profileDirty) discardTarget = item
-                        else {
-                            section = item; page = ""; error = ""; notice = ""; profileDirty = false
-                            if (item == "Profile") perform { profile = api.profile(token) } else loadAppointments()
-                        }
+                        else openSection(item)
                     }
-                }, icon = { Icon(painterResource(when (item) { "Appointments" -> R.drawable.nav_calendar; "Results" -> R.drawable.nav_results; else -> R.drawable.nav_profile }), contentDescription = null) }, label = { Text(item) })
+                }, icon = { Icon(painterResource(when (item) { "Appointments" -> R.drawable.nav_calendar; "Results" -> R.drawable.nav_results; else -> R.drawable.nav_profile }), contentDescription = null) }, label = { Text(item) },
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary))
             }
         }
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val pageScroll = key(section, page) { rememberScrollState() }
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(pageScroll).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (page.isBlank()) PatientSectionHeader(section) else Text(page, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             if (busy) { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("Loading…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (error.isNotEmpty()) PatientNotice(error, true)
@@ -203,9 +230,12 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
                 } else {
                     if (loadedAppointments) PatientOverview(appointments)
                     Button(modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp), enabled = !busy && !pendingBookingCheck, onClick = { perform { catalog = api.tests(token).objects(); page = "Book appointment" } }) { Text("+   Book appointment", fontWeight = FontWeight.SemiBold) }
+                    LaboratoryContactCard()
                     if (pendingBookingCheck) Text("Refresh your appointments to check the previous booking before trying again.", color = MaterialTheme.colorScheme.error)
-                    OutlinedButton(enabled = !busy, onClick = { loadAppointments() }) { Text("Refresh") }
-                    Text("Your appointments", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Your appointments", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        TextButton(enabled = !busy, onClick = { loadAppointments() }) { Text("Refresh") }
+                    }
                     if (!busy && loadedAppointments && appointments.isEmpty()) PatientEmpty("No appointments yet", "When you book a visit, you’ll find the details here.", R.drawable.nav_calendar)
                     appointments.forEach { appt ->
                         LiveCard {
@@ -243,11 +273,35 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
                     }
                 }
                 "Results" -> if (page == "Report") {
+                    if (reportAppointmentId.isNotBlank()) {
+                        Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                            pendingReportId = reportAppointmentId
+                            saveReport.launch("LifeCare_Report.pdf")
+                        }) { Text("Save PDF report") }
+                        OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                            perform {
+                                val pdf = api.reportPdf(token, reportAppointmentId)
+                                val file = withContext(Dispatchers.IO) {
+                                    val directory = java.io.File(context.cacheDir, "shared_reports")
+                                    if (!directory.exists() && !directory.mkdirs()) throw ApiException("Could not prepare the report for sharing.")
+                                    java.io.File(directory, "LifeCare_Report_${java.util.UUID.randomUUID()}.pdf").apply { writeBytes(pdf) }
+                                }
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/pdf"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    clipData = android.content.ClipData.newRawUri("Report", uri)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share report"))
+                            }
+                        }) { Text("Share PDF report") }
+                    }
                     if (results.isEmpty() && !busy) Text("No results were returned for this appointment.")
                     results.forEach { result -> LiveCard {
                         Text(result.text("test_name"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("${result.text("result_value")} ${result.text("unit")}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                        Text("Reference range: ${result.text("reference_range")}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        if (result.text("reference_range").isNotBlank()) Text("Reference range: ${result.text("reference_range")}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         if (!result.optBoolean("is_normal", true)) Text("Outside reference range", color = MaterialTheme.colorScheme.error)
                     } }
                 } else {
@@ -258,23 +312,65 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("LAB REPORT", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant); StatusPill("COMPLETED") }
                         Text(formatDate(appt.text("appointment_date")), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(appt.text("reason"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(enabled = !busy, onClick = { perform { results = api.results(token, appt.text("id")).objects(); page = "Report" } }) { Text("View report →") }
+                        OutlinedButton(enabled = !busy, onClick = { perform { results = api.results(token, appt.text("id")).objects(); reportAppointmentId = appt.text("id"); page = "Report" } }) { Text("View report →") }
                     } }
                 }
                 "Profile" -> {
                     if (page == "Change password") LivePassword(busy) { body -> perform { api.changePassword(token, body); offline.invalidateCurrent(); page = ""; notice = "Password changed. Sign in online with your new password to restore offline access." } }
                     else if (page == "Two-factor authentication" && profile != null) TwoFactorSettings(api, token, profile!!.optJSONObject("user") ?: JSONObject(), onUpdated = { perform { profile = api.profile(token); page = ""; notice = "Security settings updated." } }, onSessionExpired = onExit)
                     else if (profile != null && page == "Edit profile") ProfileEditor(profile!!, busy, onDirty = { profileDirty = it }, onSave = { body -> perform { profile = api.updateProfile(token, body); profileDirty = false; page = ""; notice = "Profile updated." } })
-                    else if (profile != null) ProfileSummary(profile!!, busy, onEdit = { page = "Edit profile" }, onPassword = { page = "Change password" }, onTwoFactor = { page = "Two-factor authentication" }, resultAlertsEnabled = resultAlertsEnabled, resultAlertStatus = resultAlertStatus, onToggleResultAlerts = { enabled ->
+                    else if (profile != null) {
+                        OutlinedButton(enabled = !busy, onClick = { perform { profile = api.profile(token) } }) { Text("Refresh profile") }
+                        ProfileSummary(profile!!, busy, onEdit = { page = "Edit profile" }, onPassword = { page = "Change password" }, onTwoFactor = { page = "Two-factor authentication" }, resultAlertsEnabled = resultAlertsEnabled, resultAlertStatus = resultAlertStatus, onToggleResultAlerts = { enabled ->
                         if (!enabled) { resultAlertsEnabled = false; resultBaseline = null; resultAlertStatus = "" }
                         else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) resultPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         else if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) resultAlertStatus = "Allow notifications in phone settings to receive alerts."
                         else { resultBaseline = null; resultAlertsEnabled = true; resultAlertStatus = "Checking for new reports while the app is open." }
-                    })
+                        })
+                    }
                     else if (!busy) OutlinedButton(onClick = { perform { profile = api.profile(token) } }) { Text("Load profile") }
                 }
             }
         }
+    }
+}
+
+@Composable private fun LaboratoryContactCard() {
+    val context = LocalContext.current
+    val address = context.getString(R.string.laboratory_address).trim()
+    val phone = context.getString(R.string.laboratory_phone).trim()
+    val secondaryPhone = context.getString(R.string.laboratory_phone_secondary).trim()
+    val phones = listOf(phone, secondaryPhone).filter { it.isNotBlank() }
+    var message by remember { mutableStateOf("") }
+    var choosingPhone by remember { mutableStateOf(false) }
+    fun open(intent: Intent) {
+        try { context.startActivity(intent); message = "" }
+        catch (_: ActivityNotFoundException) { message = "No suitable app was found on this phone." }
+        catch (_: SecurityException) { message = "This action could not be opened on this phone." }
+    }
+    if (choosingPhone) AlertDialog(
+        onDismissRequest = { choosingPhone = false },
+        title = { Text("Choose a phone number") },
+        text = { Column { phones.forEach { number ->
+            TextButton(onClick = { choosingPhone = false; open(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) }) { Text(number) }
+        } } },
+        confirmButton = { TextButton(onClick = { choosingPhone = false }) { Text("Cancel") } }
+    )
+    LiveCard {
+        Text("Visit or contact the laboratory", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (address.isBlank() && phones.isEmpty()) Text("Contact details will be available once confirmed by the laboratory.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (address.isNotBlank()) Text(address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (phones.isNotEmpty()) Text(phones.joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = address.isNotBlank(), onClick = {
+                val destination = if (address.startsWith("https://")) Uri.parse(address) else Uri.parse("geo:0,0?q=${Uri.encode(address)}")
+                open(Intent(Intent.ACTION_VIEW, destination))
+            }) { Text("Directions") }
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = phones.isNotEmpty(), onClick = {
+                if (phones.size == 1) open(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phones.first(), null))) else choosingPhone = true
+            }) { Text("Call") }
+        }
+        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -284,8 +380,8 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
         "Results" -> "Find your completed laboratory reports."
         else -> "Your personal details, all in one place."
     }
-    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFFEAF2FF), Color(0xFFF6FAFF))), RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text("YOUR HEALTH, CONNECTED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFFE8F1FF), Color(0xFFF5FAFF))), RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("LIFE CARE · PATIENT PORTAL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         Text(if (section == "Appointments") "Health overview" else section, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -350,7 +446,7 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
 
 @Composable private fun LiveCard(content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -369,15 +465,16 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Review") } })
     }
     Text("When would you like to visit?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { val d = date ?: LocalDate.now(); DatePickerDialog(context, { _, y, m, day -> date = LocalDate.of(y, m + 1, day) }, d.year, d.monthValue - 1, d.dayOfMonth).show() }) { Text(date?.toString() ?: "Choose date") }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { val d = date ?: LocalDate.now(); DatePickerDialog(context, { _, y, m, day -> date = LocalDate.of(y, m + 1, day) }, d.year, d.monthValue - 1, d.dayOfMonth).apply { datePicker.minDate = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }.show() }) { Text(date?.toString() ?: "Choose date") }
     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { val t = time ?: LocalTime.now(); TimePickerDialog(context, { _, h, m -> time = LocalTime.of(h, m) }, t.hour, t.minute, false).show() }) { Text(time?.toString() ?: "Choose time") }
     OutlinedTextField(reason, { reason = it }, label = { Text("Reason for visit") }, modifier = Modifier.fillMaxWidth(), enabled = !busy, shape = RoundedCornerShape(16.dp))
     Text("Select tests", fontWeight = FontWeight.Bold)
+    if (selected.isNotEmpty()) Text("${selected.size} selected", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
     if (catalog.isEmpty()) Text("No tests are available.")
     catalog.forEach { test ->
         val id = test.text("id")
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(checked = id in selected, enabled = !busy, onCheckedChange = { selected = if (it) selected + id else selected - id })
+        Row(Modifier.fillMaxWidth().toggleable(value = id in selected, enabled = !busy, role = Role.Checkbox, onValueChange = { selected = if (it) selected + id else selected - id }), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = id in selected, enabled = !busy, onCheckedChange = null)
             Text("${test.text("name")} · LKR ${test.text("price")}")
         }
     }
