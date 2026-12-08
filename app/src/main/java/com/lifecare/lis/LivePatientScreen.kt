@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -337,9 +338,9 @@ fun LivePatientScreen(api: PatientApi, token: String, offline: OfflineAppointmen
 
 @Composable private fun LaboratoryContactCard() {
     val context = LocalContext.current
-    val address = context.getString(R.string.laboratory_address).trim()
-    val phone = context.getString(R.string.laboratory_phone).trim()
-    val secondaryPhone = context.getString(R.string.laboratory_phone_secondary).trim()
+    val address = stringResource(R.string.laboratory_address).trim()
+    val phone = stringResource(R.string.laboratory_phone).trim()
+    val secondaryPhone = stringResource(R.string.laboratory_phone_secondary).trim()
     val phones = listOf(phone, secondaryPhone).filter { it.isNotBlank() }
     var message by remember { mutableStateOf("") }
     var choosingPhone by remember { mutableStateOf(false) }

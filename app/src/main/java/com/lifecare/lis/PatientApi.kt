@@ -33,7 +33,7 @@ class PatientApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
             client.newCall(builder.build()).execute().use { result ->
                 val response = result.body?.string().orEmpty()
                 if (!result.isSuccessful) {
-                    val message = try { JSONObject(response).optString("message") } catch (_: Exception) { "" }
+                    val message = apiErrorMessage(response)
                     throw ApiException(if (result.code == 401) "Your session or credentials are invalid. Please sign in again." else message.ifBlank { "Request failed (HTTP ${result.code})." }, result.code)
                 }
                 response
@@ -46,8 +46,8 @@ class PatientApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
         catch (_: Exception) { throw ApiException("Unable to process the server response.") }
     }
     suspend fun login(email: String, password: String) = JSONObject(request("auth/login", "POST", body = JSONObject().put("email", email).put("password", password)))
-    suspend fun verifyTwoFactor(userId: String, code: String) = JSONObject(request("auth/verify-2fa", "POST", body = JSONObject().put("userId", userId).put("code", code)))
-    suspend fun resendTwoFactor(userId: String) = request("auth/resend-2fa", "POST", body = JSONObject().put("userId", userId))
+    suspend fun verifyTwoFactor(challenge: String, code: String) = JSONObject(request("auth/verify-2fa", "POST", body = JSONObject().put("challenge", challenge).put("code", code)))
+    suspend fun resendTwoFactor(challenge: String) = request("auth/resend-2fa", "POST", body = JSONObject().put("challenge", challenge))
     suspend fun setupTwoFactor(token: String, method: String) = JSONObject(request("auth/setup-2fa", "POST", token, JSONObject().put("method", method)))
     suspend fun confirmTwoFactor(token: String, method: String, secret: String, code: String) = request("auth/confirm-2fa", "POST", token, JSONObject().put("method", method).put("secret", secret).put("code", code))
     suspend fun requestDisableTwoFactor(token: String) = request("auth/request-disable-2fa", "POST", token)
@@ -100,3 +100,12 @@ class PatientApi(private val baseUrl: String = BuildConfig.API_BASE_URL) {
 }
 open class ApiException(message: String, val status: Int = 0) : Exception(message)
 class NetworkUnavailableException : ApiException("Unable to reach the laboratory server. Check your connection.")
+
+internal fun apiErrorMessage(response: String): String = try {
+    val data = JSONObject(response)
+    val errors = data.optJSONObject("errors")
+    val details = if (errors == null) emptyList() else errors.keys().asSequence().mapNotNull { key ->
+        (errors.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    }.toList()
+    details.joinToString(" ").ifBlank { data.optString("message", "") }
+} catch (_: Exception) { "" }

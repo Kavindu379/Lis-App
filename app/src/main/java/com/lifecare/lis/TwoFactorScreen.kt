@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () -> Unit, onLogin: suspend (String, String) -> Unit) {
+fun TwoFactorSignIn(api: PatientApi, challenge: String, method: String, onBack: () -> Unit, onLogin: suspend (String, String) -> Unit) {
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -39,7 +39,7 @@ fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () 
                     busy = true; message = ""
                     scope.launch {
                         try {
-                            val response = api.verifyTwoFactor(userId, code)
+                            val response = api.verifyTwoFactor(challenge, code)
                             val role = response.getJSONObject("user").optString("role")
                             requirePatientRole(role)
                             code = ""; onLogin(response.getString("token"), response.getJSONObject("user").getString("id"))
@@ -50,7 +50,7 @@ fun TwoFactorSignIn(api: PatientApi, userId: String, method: String, onBack: () 
             }) { Text(if (busy) "Verifying…" else "Verify and sign in") }
             if (method == "EMAIL") TextButton(enabled = !busy, onClick = {
                 busy = true; message = ""
-                scope.launch { try { api.resendTwoFactor(userId); message = "A new code was requested. Check your email." } catch (e: Exception) { message = e.message ?: "Could not resend the code." } finally { busy = false } }
+                scope.launch { try { api.resendTwoFactor(challenge); message = "A new code was requested. Check your email." } catch (e: Exception) { message = e.message ?: "Could not resend the code." } finally { busy = false } }
             }) { Text("Resend code") }
             TextButton(enabled = !busy, onClick = onBack) { Text("Back to sign in") }
         }

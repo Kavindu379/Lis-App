@@ -71,7 +71,7 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
     var passwordVisible by remember { mutableStateOf(false) }
     var signInMessage by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
-    var twoFactorUser by remember { mutableStateOf<String?>(null) }
+    var twoFactorChallenge by remember { mutableStateOf<String?>(null) }
     var twoFactorMethod by remember { mutableStateOf("TOTP") }
     var offlineSnapshot by remember { mutableStateOf<org.json.JSONObject?>(null) }
     val scope = rememberCoroutineScope()
@@ -97,8 +97,8 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
         })
         return
     }
-    if (twoFactorUser != null) {
-        TwoFactorSignIn(api = api, userId = twoFactorUser!!, method = twoFactorMethod, onBack = { twoFactorUser = null; password = "" }, onLogin = { token, id -> onLogin(token, id, email.trim(), password); password = "" })
+    if (twoFactorChallenge != null) {
+        TwoFactorSignIn(api = api, challenge = twoFactorChallenge!!, method = twoFactorMethod, onBack = { twoFactorChallenge = null; password = "" }, onLogin = { token, id -> onLogin(token, id, email.trim(), password); password = "" })
         return
     }
     Scaffold { padding ->
@@ -130,11 +130,11 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
             Spacer(Modifier.height(12.dp))
             InternetIndicator()
             Spacer(Modifier.height(24.dp))
-            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email address") },
+            OutlinedTextField(value = email, onValueChange = { email = it; signInMessage = "" }, label = { Text("Email address") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") },
+            OutlinedTextField(value = password, onValueChange = { password = it; signInMessage = "" }, label = { Text("Password") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
@@ -146,7 +146,7 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
             Spacer(Modifier.height(24.dp))
             Button(onClick = {
                 signInMessage = when {
-                    !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() -> "Enter a valid email address."
+                    email.isBlank() -> "Enter your email address."
                     password.isBlank() -> "Enter your password."
                     !api.configured -> "Sign-in is not available until the laboratory server is connected."
                     else -> ""
@@ -157,7 +157,9 @@ private fun SignInScreen(api: PatientApi, offline: OfflineAppointments, onLogin:
                         try {
                             val result = api.login(email.trim(), password)
                             if (result.optBoolean("require2FA", false)) {
-                                twoFactorUser = result.getString("userId")
+                                val challenge = result.optString("challenge")
+                                if (!challenge.matches(Regex("[a-f0-9]{64}"))) throw ApiException("Two-factor sign-in is unavailable. Please contact the laboratory.")
+                                twoFactorChallenge = challenge
                                 twoFactorMethod = result.optString("method", "TOTP")
                             } else {
                                 val role = result.getJSONObject("user").optString("role")
