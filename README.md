@@ -1,10 +1,17 @@
-# Life Care LIS — Android App
+# 🩺 Life Care LIS — Patient Android App
 
-An Android companion to the Life Care Laboratory Information System. Patients can manage laboratory visits, view available results, and update their profile from their phone. This repository contains the **Android app**; the web application and backend are maintained separately.
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Material 3](https://img.shields.io/badge/Material-3-6750A4?style=for-the-badge&logo=materialdesign&logoColor=white)
+
+A patient-focused **Android companion** to the Life Care Laboratory Information System. Patients can manage laboratory visits, view results, access saved appointment details offline, and keep track of their care from their phone. The web application and backend are maintained separately.
 
 > **Project status:** In development. The app builds, but connected workflows and device-specific behavior still need end-to-end testing with test accounts before production use.
 
-## Patient features
+---
+
+## 🌟 Key Features
 
 - **Account access:** registration, sign-in, sign-out, and two-factor authentication screens for the backend's current API.
 - **Appointments:** view visits, book a test appointment, and request cancellation.
@@ -20,7 +27,9 @@ An Android companion to the Life Care Laboratory Information System. Patients ca
 
 The Android app is for patient accounts. Staff use the separate web application.
 
-## Built with
+---
+
+## 🛠️ Built With
 
 | Component | Technology |
 | --- | --- |
@@ -31,7 +40,9 @@ The Android app is for patient accounts. Staff use the separate web application.
 | Local reminders | Android WorkManager |
 | Build | Gradle wrapper (9.5.0), Kotlin DSL |
 
-## Getting started
+---
+
+## 🚀 Getting Started
 
 ### Requirements
 
@@ -71,7 +82,9 @@ From the project root:
 
 The debug APK is written to `app/build/outputs/apk/debug/`. Instrumented Android tests require a connected device or emulator and can be run with `connectedDebugAndroidTest`.
 
-## Backend configuration
+---
+
+## 🔗 Backend Configuration
 
 The Android app talks to a separate HTTPS backend. `gradle.properties` currently supplies the hosted API root via `LIS_API_BASE_URL`. To use another environment, override that Gradle property; the value must include the `/api` path:
 
@@ -85,7 +98,9 @@ The Android app talks to a separate HTTPS backend. `gradle.properties` currently
 
 The URL is compiled into the app, so rebuild and reinstall after changing it. It is not a secret. Do not put database credentials, JWT signing secrets, production account credentials, or signing keys in the app or this repository. Android SDK paths belong in the ignored `local.properties` file.
 
-## Offline access and notifications
+---
+
+## 📱 Offline Access and Notifications
 
 The app keeps the active bearer token in memory. Offline copies are stored separately for accounts on the device, excluded from backup, and encrypted with a key derived from the account password. If the login request cannot reach the server, the app asks for the phone screen lock before attempting to unlock the corresponding saved appointment copy. A screen lock must be configured. An explicit server rejection does not trigger offline access.
 
@@ -93,7 +108,9 @@ Offline access requires the phone screen lock as well as the account password, b
 
 Appointment reminders require notification permission where applicable. WorkManager delivery is approximate, and changes made elsewhere are reflected after the app refreshes. Signing out cancels local appointment reminders. Result alerts currently check while the app is open and must be turned on again after signing in; server-backed push notifications are not implemented.
 
-## Project layout
+---
+
+## 📂 Project Layout
 
 ```text
 app/src/main/java/com/lifecare/lis/  Compose screens, API client, offline access, reminders
